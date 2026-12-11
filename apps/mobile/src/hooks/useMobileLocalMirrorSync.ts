@@ -18,7 +18,6 @@ export const useMobileLocalMirrorSync = ({
   dataScope: string;
 }) => {
   const queryClient = useQueryClient();
-  const [isInitialNotebookRefreshPending, setIsInitialNotebookRefreshPending] = useState(true);
   const [isInitialStatusPending, setIsInitialStatusPending] = useState(true);
   const [initialSyncProgress, setInitialSyncProgress] = useState<MobileBootstrapProgress | null>(null);
   const [initialSyncError, setInitialSyncError] = useState<unknown>(null);
@@ -72,8 +71,6 @@ export const useMobileLocalMirrorSync = ({
           setInitialSyncError(error);
         }
         // An initialized local mirror remains readable while offline.
-      } finally {
-        if (active) setIsInitialNotebookRefreshPending(false);
       }
     };
 
@@ -91,7 +88,6 @@ export const useMobileLocalMirrorSync = ({
   }, [client, dataScope, queryClient, syncAttempt]);
 
   return {
-    isInitialNotebookRefreshPending,
     initialSyncError,
     initialSyncProgress,
     isInitialStatusPending,

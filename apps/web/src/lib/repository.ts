@@ -62,7 +62,7 @@ import { cacheLocalResourceBytes, getCachedLocalResourceBytes } from "@/lib/loca
 import { withRepositoryMutationEvents } from "@/lib/repository-events";
 
 export type EdgeEverRepository = {
-  listNotebooks(startupTarget?: string | null): Promise<{ notebooks: Notebook[] }>;
+  listNotebooks(): Promise<{ notebooks: Notebook[] }>;
   createNotebook(input: { name: string; parentId?: string | null }): Promise<{ notebook: Notebook }>;
   updateNotebook(notebookId: string, input: NotebookUpdateInput): Promise<{ notebook: Notebook }>;
   deleteNotebook(notebookId: string): Promise<{ ok: true }>;
@@ -94,8 +94,6 @@ export type EdgeEverRepository = {
    */
   duplicateMemo(memoId: string, input?: { notebookId?: string; title?: string }): Promise<{ memo: MemoDetail }>;
   listMemos(params: LocalMemoListParams): Promise<LocalMemoListResponse>;
-  /** Optional local-store fast path returning non-deleted memos that contain task items. */
-  listTodoMemos?(): Promise<{ memos: MemoDetail[] }>;
   getMemo(memoId: string, includeDeleted?: boolean): Promise<{ memo: MemoDetail }>;
   createMemo(input: { notebookId: string; title?: string; contentJson?: TiptapDoc; contentMarkdown?: string; tags?: string[] }): Promise<{ memo: MemoDetail }>;
   updateMemo(memo: MemoDetail, input: Omit<MemoUpdateSyncPayload, "memoId">, options?: { guardLocalSnapshot?: boolean }): Promise<{ memo: MemoDetail; queued: true }>;
@@ -207,24 +205,12 @@ const beginNotebookListRefresh = (scope: string) => {
   return generation;
 };
 
-const applyRemoteNotebookList = async (
-  scope: string,
-  notebooks: Notebook[],
-  generation: number,
-  readStartupCatalog = false,
-) => {
-  if (notebookListGeneration.get(scope) !== generation) return;
-  const tables = readStartupCatalog
-    ? [localDb.notebooks, localDb.syncQueue, localDb.memos]
-    : [localDb.notebooks, localDb.syncQueue];
-  return localDb.transaction("rw", tables, async () => {
+const applyRemoteNotebookList = async (scope: string, notebooks: Notebook[], generation: number) => {
+  if (notebookListGeneration.get(scope) !== generation) return false;
+  return localDb.transaction("rw", [localDb.notebooks, localDb.syncQueue], async () => {
     const guards = await readNotebookSyncGuards(scope);
-    if (notebookListGeneration.get(scope) !== generation) return;
-    const changed = await reconcileLocalNotebooks(scope, notebooks, guards.pendingDeleteIds, guards.pendingCreateIds, guards.pendingUpdateIds);
-    // Keep startup validation on the reconciled snapshot even if a bootstrap
-    // sync writes a different catalog immediately after this transaction.
-    const catalog = readStartupCatalog ? await listLocalNotebooks(scope) : undefined;
-    return { changed, catalog };
+    if (notebookListGeneration.get(scope) !== generation) return false;
+    return reconcileLocalNotebooks(scope, notebooks, guards.pendingDeleteIds, guards.pendingCreateIds, guards.pendingUpdateIds);
   });
 };
 
@@ -232,37 +218,30 @@ export const createWebRepository = (scope: string): EdgeEverRepository => {
   const isOffline = isBrowserOffline;
 
   return ({
-  async listNotebooks(startupTarget) {
+  async listNotebooks() {
     const generation = beginNotebookListRefresh(scope);
     const local = await listLocalNotebooks(scope);
     if (local.notebooks.length > 0 || isOffline()) {
       if (!isOffline()) {
-        // A saved startup target may have reached the server since the last local read.
-        const waitForRefresh = Boolean(startupTarget && !local.notebooks.some(({ id }) => id === startupTarget));
-        const refresh = api.listNotebooks()
+        void api.listNotebooks()
           .then(async (remote) => {
-            const result = await applyRemoteNotebookList(scope, remote.notebooks, generation, waitForRefresh);
-            if (!result?.changed) return result?.catalog;
-            const refreshed = result.catalog ?? await listLocalNotebooks(scope);
+            if (!await applyRemoteNotebookList(scope, remote.notebooks, generation)) return;
+            const refreshed = await listLocalNotebooks(scope);
             if (notebookListGeneration.get(scope) !== generation) return;
             // The local-first query already returned, so updating IndexedDB
             // alone cannot update the notebook tree that is on screen.
             window.dispatchEvent(new CustomEvent<NotebookListRefresh>(NOTEBOOK_LIST_REFRESHED_EVENT, {
               detail: { scope, notebooks: refreshed.notebooks },
             }));
-            return refreshed;
           })
-          .catch(() => undefined);
-        if (waitForRefresh) {
-          return await refresh ?? await listLocalNotebooks(scope);
-        }
+          .catch(() => {});
       }
       return local;
     }
 
     const remote = await api.listNotebooks();
-    const result = await applyRemoteNotebookList(scope, remote.notebooks, generation, Boolean(startupTarget));
-    return startupTarget ? result?.catalog ?? await listLocalNotebooks(scope) : remote;
+    await applyRemoteNotebookList(scope, remote.notebooks, generation);
+    return remote;
   },
 
   async createNotebook(input) {

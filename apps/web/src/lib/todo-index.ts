@@ -154,40 +154,26 @@ const listCandidateMemos = async (
   return results;
 };
 
-const isDesktopRuntime = () =>
-  typeof window !== "undefined" && Boolean(window.edgeeverDesktop?.isAvailable);
-
-const indexMemoDetails = (scope: string, memos: MemoDetail[]): TodoItemRecord[] => {
-  const nextMemos: Record<string, CachedMemoTodoEntry> = {};
-  for (const memo of memos) {
-    if (memo.isDeleted) continue;
-    const todos = extractTodoItemsFromMemo(memo);
-    if (todos.length > 0) {
-      nextMemos[memo.id] = {
-        revision: memo.revision,
-        updatedAt: memo.updatedAt,
-        todos,
-      };
-    }
-  }
-  writeCache(scope, { memos: nextMemos });
-  return Object.values(nextMemos).flatMap((entry) => entry.todos);
-};
-
 export const refreshTodoIndex = async (
-  repository: Pick<EdgeEverRepository, "listMemos" | "getMemo" | "listTodoMemos">,
+  repository: Pick<EdgeEverRepository, "listMemos" | "getMemo">,
   scope: string,
 ): Promise<TodoItemRecord[]> => {
-  // Desktop stores notes in the SQLite sidecar, not IndexedDB localMirror.
-  // Never fall back to stale IndexedDB records when running in Desktop.
-  if (repository.listTodoMemos) {
-    const { memos } = await repository.listTodoMemos();
-    return indexMemoDetails(scope, memos);
-  }
-
-  if (!isDesktopRuntime() && (await isLocalMirrorInitialized(scope) || await hasLocalMirrorData(scope))) {
+  if (await isLocalMirrorInitialized(scope) || await hasLocalMirrorData(scope)) {
     const localMemos = await localDb.memos.where("scope").equals(scope).toArray();
-    return indexMemoDetails(scope, localMemos);
+    const nextMemos: Record<string, CachedMemoTodoEntry> = {};
+    for (const memo of localMemos) {
+      if (memo.isDeleted) continue;
+      const todos = extractTodoItemsFromMemo(memo);
+      if (todos.length > 0) {
+        nextMemos[memo.id] = {
+          revision: memo.revision,
+          updatedAt: memo.updatedAt,
+          todos,
+        };
+      }
+    }
+    writeCache(scope, { memos: nextMemos });
+    return Object.values(nextMemos).flatMap((entry) => entry.todos);
   }
 
   const [dueSummaries, remindSummaries] = await Promise.all([

@@ -1,9 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   AI_ASSISTANT_LAST_ACTION_STORAGE_KEY,
-  parseStartupNotebookPreference,
-  startupNotebookStorageKeys,
-  type StartupNotebookPreference,
   parseAiAssistantLastActionStore,
   serializeAiAssistantLastActionStore,
   type AiAssistantLastActionPreference,
@@ -98,19 +95,3 @@ export const writeMobileAiAssistantLastAction = (
       );
     })
     .catch(() => undefined);
-
-export const readMobileStartupNotebookState = async (scope: string) => {
-  const keys = startupNotebookStorageKeys(scope);
-  try {
-    const [raw, recent] = await Promise.all([AsyncStorage.getItem(keys.preference), AsyncStorage.getItem(keys.recent)]);
-    return { preference: parseStartupNotebookPreference(raw), recent: recent || null };
-  } catch {
-    return { preference: parseStartupNotebookPreference(null), recent: null };
-  }
-};
-
-export const writeMobileStartupNotebookPreference = (scope: string, preference: StartupNotebookPreference) =>
-  AsyncStorage.setItem(startupNotebookStorageKeys(scope).preference, JSON.stringify(preference));
-
-export const rememberMobileNotebook = (scope: string, notebookId: string | null) =>
-  AsyncStorage.setItem(startupNotebookStorageKeys(scope).recent, notebookId ?? "").catch(() => undefined);
